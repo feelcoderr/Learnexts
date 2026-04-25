@@ -25,8 +25,11 @@ import {
 import { 
   BarChart, 
   Bar, 
+  AreaChart,
+  Area,
   XAxis, 
   YAxis, 
+  CartesianGrid,
   Tooltip, 
   ResponsiveContainer, 
   Cell 
@@ -43,7 +46,7 @@ import {
   setDoc,
   doc
 } from 'firebase/firestore';
-import { auth, db, signInWithGoogle, logout } from './lib/firebase';
+import { auth, db, signInWithGoogle, logout, OperationType, handleFirestoreError } from './lib/firebase';
 import { cn } from './lib/utils';
 import { 
   LearningPhase, 
@@ -53,10 +56,13 @@ import {
 } from './types';
 import { MOCK_CONCEPT, MOCK_HISTORY, SUGGESTIONS } from './constants';
 
+export type View = 'home' | 'library' | 'insights';
+
 export default function App() {
   // --- State ---
   const [user, setUser] = useState<User | null>(null);
   const [isDarkMode, setIsDarkMode] = useState(true);
+  const [activeView, setActiveView] = useState<View>('home');
   const [phase, setPhase] = useState<LearningPhase>('input');
   const [currentConcept, setCurrentConcept] = useState('');
   const [difficulty, setDifficulty] = useState(5);
@@ -75,13 +81,14 @@ export default function App() {
       setUser(currentUser);
       if (currentUser) {
         // Ensure user document exists
-        setDoc(doc(db, 'users', currentUser.uid), {
+        const userPath = `users/${currentUser.uid}`;
+        setDoc(doc(db, userPath), {
           uid: currentUser.uid,
           email: currentUser.email,
           displayName: currentUser.displayName,
           photoURL: currentUser.photoURL,
           updatedAt: serverTimestamp()
-        }, { merge: true });
+        }, { merge: true }).catch(err => handleFirestoreError(err, OperationType.WRITE, userPath));
       } else {
         setHistory(MOCK_HISTORY);
       }
@@ -95,6 +102,7 @@ export default function App() {
     const historyRef = collection(db, 'users', user.uid, 'history');
     const q = query(historyRef, orderBy('createdAt', 'desc'));
     
+    const historyPath = `users/${user.uid}/history`;
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const docs = snapshot.docs.map(doc => ({
         ...doc.data(),
@@ -102,7 +110,7 @@ export default function App() {
       })) as unknown as LearnedConcept[];
       setHistory(docs.length > 0 ? docs : MOCK_HISTORY);
     }, (error) => {
-      console.error("Firestore history fetch error:", error);
+      handleFirestoreError(error, OperationType.LIST, historyPath);
     });
 
     return () => unsubscribe();
@@ -163,10 +171,11 @@ export default function App() {
     };
 
     if (user) {
+      const historyPath = `users/${user.uid}/history`;
       try {
-        await addDoc(collection(db, 'users', user.uid, 'history'), newEntry);
+        await addDoc(collection(db, historyPath), newEntry);
       } catch (err) {
-        console.error("Failed to save learning history:", err);
+        handleFirestoreError(err, OperationType.CREATE, historyPath);
       }
     } else {
       setHistory(prev => [newEntry as any, ...prev]);
@@ -247,32 +256,179 @@ export default function App() {
     );
   };
 
-  const LearningInsights = () => {
+  const LibraryView = () => {
+    const [searchTerm, setSearchTerm] = useState('');
+    const filtered = history.filter(h => h.name.toLowerCase().includes(searchTerm.toLowerCase()));
+
     return (
-      <section className="bg-bg-card p-6 rounded-2xl border border-border-main shadow-sleek flex-1 flex flex-col overflow-hidden">
-        <h4 className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-4">Learning Insights</h4>
-        <div className="space-y-4">
-          <div className="p-3 bg-indigo-500/10 rounded-xl border border-indigo-500/10">
-            <p className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase mb-1">Top Strength</p>
-            <p className="text-xs font-bold text-text-main">Conceptual Analogies</p>
-            <p className="text-[9px] text-text-muted mt-1">You understand analogies 24% faster than technical definitions.</p>
+      <div className="flex-1 overflow-y-auto p-10 space-y-10 custom-scrollbar">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+          <div>
+            <h2 className="text-3xl font-black tracking-tight">Your Knowledge Library</h2>
+            <p className="text-text-muted font-medium mt-1">Exploring {history.length} documented concepts</p>
           </div>
-          <div className="p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/10">
-            <p className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase mb-1">Consistency</p>
-            <p className="text-xs font-bold text-text-main">5 Day Streak</p>
-            <div className="flex gap-1 mt-2">
-              {[1, 2, 3, 4, 5].map(i => <div key={i} className="h-1 flex-1 bg-emerald-400 rounded-full" />)}
-              <div className="h-1 flex-1 bg-border-main rounded-full" />
-              <div className="h-1 flex-1 bg-border-main rounded-full" />
-            </div>
-          </div>
-          <div className="p-3 bg-purple-500/10 rounded-xl border border-purple-500/10">
-            <p className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase mb-1">AI Recommendation</p>
-            <p className="text-xs font-bold text-text-main">Deepen Math Logic</p>
-            <p className="text-[9px] text-text-muted mt-1">Practice 2 more 'Technical' style explanations to reach Lv. 6.</p>
+          <div className="relative w-full md:w-96">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-text-muted" />
+            <input 
+              type="text" 
+              placeholder="Search library..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full bg-bg-card border border-border-main rounded-2xl px-12 py-3.5 text-sm focus:ring-2 focus:ring-primary/20 transition-all font-bold shadow-sm"
+            />
           </div>
         </div>
-      </section>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {filtered.map((item, i) => (
+            <motion.div 
+              key={i}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: i * 0.05 }}
+              className="bg-bg-card p-6 rounded-3xl border border-border-main shadow-sleek hover:border-primary/30 transition-all group flex flex-col h-full"
+            >
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-2.5 bg-primary/10 rounded-xl">
+                  <GraduationCap className="w-5 h-5 text-primary" />
+                </div>
+                <span className={cn(
+                  "text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest",
+                  item.status === 'mastered' ? "bg-emerald-500/10 text-emerald-500" : "bg-warning/10 text-warning"
+                )}>
+                  {item.status}
+                </span>
+              </div>
+              <h3 className="text-lg font-black tracking-tight mb-2 group-hover:text-primary transition-colors">{item.name}</h3>
+              <div className="flex-1 mb-6">
+                <div className="flex justify-between text-xs font-bold mb-2">
+                  <span className="text-text-muted">Mastery</span>
+                  <span>{item.score}%</span>
+                </div>
+                <div className="h-2 bg-bg-app rounded-full overflow-hidden">
+                  <motion.div 
+                    initial={{ width: 0 }}
+                    animate={{ width: `${item.score}%` }}
+                    className={cn(
+                      "h-full transition-all",
+                      item.score >= 80 ? "bg-emerald-500" : "bg-warning"
+                    )}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between pt-4 border-t border-border-main mt-auto">
+                <span className="text-[10px] font-black text-text-muted uppercase flex items-center gap-1">
+                  <Clock className="w-3 h-3" /> {item.time}m ago
+                </span>
+                <button className="text-[10px] font-black text-primary uppercase tracking-widest flex items-center gap-1 group-hover:gap-2 transition-all">
+                  Review <TrendingUp className="w-3 h-3" />
+                </button>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const InsightsView = () => {
+    const data = history.slice(0, 7).reverse();
+    const masteryDist = [
+      { name: 'Mastered', value: history.filter(h => h.score >= 80).length },
+      { name: 'Learning', value: history.filter(h => h.score >= 60 && h.score < 80).length },
+      { name: 'Struggling', value: history.filter(h => h.score < 60).length },
+    ];
+
+    return (
+      <div className="flex-1 overflow-y-auto p-10 space-y-10 custom-scrollbar">
+        <div className="space-y-1">
+          <h2 className="text-3xl font-black tracking-tight">Advanced Analytics</h2>
+          <p className="text-text-muted font-medium">Deep dive into your cognitive growth patterns.</p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          <section className="bg-bg-card p-8 rounded-3xl border border-border-main shadow-sleek space-y-8">
+            <div>
+              <h4 className="text-sm font-black uppercase tracking-widest text-text-muted mb-1">Learning Momentum</h4>
+              <p className="text-xs text-text-muted/60">Mastery score progression over last 7 subjects.</p>
+            </div>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={data}>
+                  <defs>
+                    <linearGradient id="colorScore" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#667eea" stopOpacity={0.3}/>
+                      <stop offset="95%" stopColor="#667eea" stopOpacity={0}/>
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#1e293b" opacity={0.1} />
+                  <XAxis dataKey="name" hide />
+                  <YAxis domain={[0, 100]} hide />
+                  <Tooltip 
+                    contentStyle={{ backgroundColor: '#0f172a', border: 'none', borderRadius: '12px', fontSize: '10px' }}
+                    itemStyle={{ color: '#f8fafc' }}
+                  />
+                  <Area type="monotone" dataKey="score" stroke="#667eea" strokeWidth={3} fillOpacity={1} fill="url(#colorScore)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+
+          <section className="bg-bg-card p-8 rounded-3xl border border-border-main shadow-sleek flex flex-col">
+             <div className="mb-8">
+              <h4 className="text-sm font-black uppercase tracking-widest text-text-muted mb-1">Mastery Split</h4>
+              <p className="text-xs text-text-muted/60">Distribution of concept retention levels.</p>
+            </div>
+            <div className="flex-1 flex items-center justify-center">
+              <div className="grid grid-cols-3 gap-6 w-full">
+                {masteryDist.map((item, i) => (
+                  <div key={i} className="text-center group">
+                    <div className={cn(
+                      "aspect-square rounded-3xl flex flex-col items-center justify-center transition-all group-hover:scale-105",
+                      item.name === 'Mastered' ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20" :
+                      item.name === 'Learning' ? "bg-warning/10 text-warning border border-warning/20" :
+                      "bg-danger/10 text-danger border border-danger/20"
+                    )}>
+                      <span className="text-3xl font-black">{item.value}</span>
+                      <span className="text-[8px] font-black uppercase tracking-widest opacity-60">{item.name}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <p className="text-[10px] text-text-muted font-medium mt-8 italic text-center">
+              * Based on {history.length} documented learning sessions.
+            </p>
+          </section>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+           <div className="p-6 bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border border-primary/20 rounded-3xl">
+              <h4 className="text-[10px] font-black text-primary uppercase tracking-widest mb-4">Focus Recommendation</h4>
+              <p className="text-sm font-bold leading-relaxed">Your retention for "Quantum Physics" is dipping. We suggest a refresher analogic session.</p>
+           </div>
+           <div className="p-6 bg-bg-card border border-border-main rounded-3xl">
+              <h4 className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-4">Daily Goal</h4>
+              <div className="flex items-end gap-2">
+                <span className="text-3xl font-black">2/3</span>
+                <span className="text-xs text-text-muted mb-1 font-bold">concepts</span>
+              </div>
+              <div className="h-1.5 bg-bg-app rounded-full mt-4 overflow-hidden">
+                <div className="h-full bg-primary w-2/3" />
+              </div>
+           </div>
+           <div className="p-6 bg-bg-card border border-border-main rounded-3xl">
+              <h4 className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-4">Mastery Streak</h4>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-warning/20 flex items-center justify-center text-warning">🔥</div>
+                <div>
+                  <p className="text-xl font-black">5 Days</p>
+                  <p className="text-[10px] text-text-muted font-bold tracking-widest uppercase">Unstoppable!</p>
+                </div>
+              </div>
+           </div>
+        </div>
+      </div>
     );
   };
 
@@ -380,8 +536,17 @@ export default function App() {
         </div>
         
         <div className="hidden md:flex items-center gap-8">
-          {['Dashboard', 'Library', 'Insights'].map(item => (
-            <button key={item} className="text-sm font-bold text-text-muted hover:text-text-main transition-colors">{item}</button>
+          {(['home', 'library', 'insights'] as View[]).map(v => (
+            <button 
+              key={v} 
+              onClick={() => setActiveView(v)}
+              className={cn(
+                "text-sm font-bold capitalize transition-all",
+                activeView === v ? "text-primary px-4 py-1.5 bg-primary/10 rounded-xl" : "text-text-muted hover:text-text-main"
+              )}
+            >
+              {v === 'home' ? 'Overview' : v}
+            </button>
           ))}
         </div>
 
@@ -423,8 +588,9 @@ export default function App() {
       </header>
 
       <main className="flex-1 flex flex-col lg:flex-row p-6 gap-6 overflow-hidden max-w-[1440px] mx-auto w-full">
-        
-        {/* --- Left Column: Interaction (3/5) --- */}
+        {activeView === 'home' ? (
+          <>
+            {/* --- Left Column: Interaction (3/5) --- */}
         <div className="lg:w-3/5 flex flex-col gap-6 overflow-hidden">
           
           <AnimatePresence mode="wait">
@@ -718,8 +884,17 @@ export default function App() {
             </motion.div>
           </div>
 
-          {/* Insights Section */}
-          <LearningInsights />
+          {/* Upcoming Milestones */}
+          <section className="bg-bg-card p-6 rounded-2xl border border-border-main shadow-sleek">
+            <h4 className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-4">Milestone Progress</h4>
+            <div className="flex items-center gap-4 mb-4">
+              <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center text-primary font-black">75%</div>
+              <div>
+                <p className="text-xs font-black">Data Science Master</p>
+                <p className="text-[9px] text-text-muted font-bold tracking-widest uppercase">3 modules to go</p>
+              </div>
+            </div>
+          </section>
 
           {/* Learning History */}
           <section className="bg-bg-card rounded-2xl border border-border-main shadow-sleek overflow-hidden h-64 flex flex-col">
@@ -747,6 +922,12 @@ export default function App() {
           </section>
 
         </aside>
+          </>
+        ) : activeView === 'library' ? (
+          <LibraryView />
+        ) : (
+          <InsightsView />
+        )}
       </main>
 
       {/* Footer Assessment */}
