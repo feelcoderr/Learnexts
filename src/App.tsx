@@ -18,7 +18,9 @@ import {
   Clock,
   Layout,
   HelpCircle,
-  BarChart3
+  BarChart3,
+  LogOut,
+  User as UserIcon
 } from 'lucide-react';
 import { 
   BarChart, 
@@ -30,6 +32,18 @@ import {
   Cell 
 } from 'recharts';
 import confetti from 'canvas-confetti';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { 
+  collection, 
+  query, 
+  orderBy, 
+  onSnapshot, 
+  addDoc, 
+  serverTimestamp,
+  setDoc,
+  doc
+} from 'firebase/firestore';
+import { auth, db, signInWithGoogle, logout } from './lib/firebase';
 import { cn } from './lib/utils';
 import { 
   LearningPhase, 
@@ -41,6 +55,7 @@ import { MOCK_CONCEPT, MOCK_HISTORY, SUGGESTIONS } from './constants';
 
 export default function App() {
   // --- State ---
+  const [user, setUser] = useState<User | null>(null);
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [phase, setPhase] = useState<LearningPhase>('input');
   const [currentConcept, setCurrentConcept] = useState('');
@@ -50,11 +65,49 @@ export default function App() {
   const [userAnswer, setUserAnswer] = useState('');
   const [submittedScore, setSubmittedScore] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
-  const [history, setHistory] = useState<LearnedConcept[]>(MOCK_HISTORY);
+  const [history, setHistory] = useState<LearnedConcept[]>([]);
   const [footerQuizSelected, setFooterQuizSelected] = useState<string | null>(null);
   const [footerFeedback, setFooterFeedback] = useState<string | null>(null);
 
   // --- Effects ---
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (currentUser) {
+        // Ensure user document exists
+        setDoc(doc(db, 'users', currentUser.uid), {
+          uid: currentUser.uid,
+          email: currentUser.email,
+          displayName: currentUser.displayName,
+          photoURL: currentUser.photoURL,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      } else {
+        setHistory(MOCK_HISTORY);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    
+    const historyRef = collection(db, 'users', user.uid, 'history');
+    const q = query(historyRef, orderBy('createdAt', 'desc'));
+    
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const docs = snapshot.docs.map(doc => ({
+        ...doc.data(),
+        id: doc.id
+      })) as unknown as LearnedConcept[];
+      setHistory(docs.length > 0 ? docs : MOCK_HISTORY);
+    }, (error) => {
+      console.error("Firestore history fetch error:", error);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
   useEffect(() => {
     if (isDarkMode) {
       document.documentElement.classList.add('dark');
@@ -85,7 +138,7 @@ export default function App() {
     }, 1200);
   }, [currentConcept]);
 
-  const handleSubmitAnswer = () => {
+  const handleSubmitAnswer = async () => {
     // Simple heuristic for demo scoring
     const score = Math.floor(Math.random() * 40) + 60; // 60-100 range
     setSubmittedScore(score);
@@ -100,14 +153,25 @@ export default function App() {
     }
 
     // Add to history
-    const newEntry: LearnedConcept = {
+    const newEntry = {
       name: currentConcept,
       score: score,
       status: score >= 80 ? 'mastered' : score >= 60 ? 'learning' : 'struggling',
       time: Math.floor(Math.random() * 15) + 5,
-      level: difficulty
+      level: difficulty,
+      createdAt: serverTimestamp()
     };
-    setHistory(prev => [newEntry, ...prev]);
+
+    if (user) {
+      try {
+        await addDoc(collection(db, 'users', user.uid, 'history'), newEntry);
+      } catch (err) {
+        console.error("Failed to save learning history:", err);
+      }
+    } else {
+      setHistory(prev => [newEntry as any, ...prev]);
+    }
+
     setPhase('feedback');
   };
 
@@ -302,23 +366,59 @@ export default function App() {
   return (
     <div className={cn("min-h-screen font-sans flex flex-col bg-bg-app text-text-main transition-colors duration-200", isDarkMode ? "dark" : "")}>
       {/* --- Global Header --- */}
-      <header className="w-full h-16 gradient-bg px-8 flex items-center justify-between shrink-0 shadow-md relative z-50">
-        <div className="flex flex-col">
-          <h1 className="text-white text-lg font-bold flex items-center gap-2">
-            <GraduationCap className="w-5 h-5" /> Adaptive Learning Assistant
-          </h1>
-          <p className="text-blue-100 text-[10px] font-bold tracking-widest opacity-90 uppercase">AI that learns how you learn</p>
+      <header className="sticky top-0 w-full h-16 bg-bg-card/80 backdrop-blur-md border-b border-border-main px-8 flex items-center justify-between shrink-0 relative z-50">
+        <div className="flex items-center gap-4">
+          <div className="p-2 bg-primary/10 rounded-xl border border-primary/20">
+            <GraduationCap className="w-6 h-6 text-primary" />
+          </div>
+          <div className="flex flex-col">
+            <h1 className="text-text-main text-xl font-black tracking-tight leading-none">
+              Learnexts
+            </h1>
+            <p className="text-text-muted text-[9px] font-bold tracking-[0.2em] uppercase mt-1">Adaptive Learning Hub</p>
+          </div>
         </div>
+        
+        <div className="hidden md:flex items-center gap-8">
+          {['Dashboard', 'Library', 'Insights'].map(item => (
+            <button key={item} className="text-sm font-bold text-text-muted hover:text-text-main transition-colors">{item}</button>
+          ))}
+        </div>
+
         <div className="flex items-center gap-4">
           <button 
             onClick={() => setIsDarkMode(!isDarkMode)}
-            className="p-2 bg-white/20 hover:bg-white/30 rounded-full transition-all duration-300 text-white"
+            className="p-2.5 hover:bg-bg-app rounded-xl transition-all duration-300 text-text-muted hover:text-text-main border border-transparent hover:border-border-main"
           >
             {isDarkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
           </button>
-          <div className="w-10 h-10 rounded-full bg-white border-2 border-white/20 overflow-hidden flex items-center justify-center font-bold text-[#764ba2] shadow-sm">
-            JS
-          </div>
+          
+          <div className="h-8 w-px bg-border-main mx-2" />
+          
+          {user ? (
+            <div className="flex items-center gap-3">
+              <div className="flex flex-col items-end hidden sm:flex">
+                <p className="text-xs font-black leading-none">{user.displayName || 'Learner'}</p>
+                <button onClick={logout} className="text-[9px] font-bold text-text-muted hover:text-danger transition-colors mt-1 flex items-center gap-1 uppercase tracking-widest">
+                  Sign Out <LogOut className="w-2 h-2" />
+                </button>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 overflow-hidden flex items-center justify-center font-bold text-primary shadow-sm hover:scale-105 transition-transform cursor-pointer">
+                {user.photoURL ? (
+                  <img src={user.photoURL} alt="Avatar" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                ) : (
+                  <UserIcon className="w-5 h-5" />
+                )}
+              </div>
+            </div>
+          ) : (
+            <button 
+              onClick={signInWithGoogle}
+              className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl text-sm font-black shadow-lg shadow-primary/20 hover:scale-[1.02] active:scale-95 transition-all"
+            >
+              Sign In
+            </button>
+          )}
         </div>
       </header>
 

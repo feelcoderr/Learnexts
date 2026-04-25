@@ -1,0 +1,41 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Public and private user information",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email"]
+    },
+    "LearnedConcept": {
+      "title": "Learned Concept",
+      "description": "A concept the user has learned or is learning",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "score": { "type": "number" },
+        "status": { "type": "string", "enum": ["mastered", "learning", "failed"] },
+        "time": { "type": "number" },
+        "difficulty": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "score", "status", "time"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Global user documents"
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": "LearnedConcept",
+      "description": "User's individual learning history items"
+    }
+  }
+}

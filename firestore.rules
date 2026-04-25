@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Entities ---
+    
+    // User Profiles
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.size() >= 2 &&
+               data.uid == request.auth.uid &&
+               data.email is string &&
+               (!('displayName' in data) || data.displayName is string) &&
+               (!('photoURL' in data) || data.photoURL is string);
+      }
+
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) &&
+                      request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL']);
+
+      // History Subcollection
+      match /history/{historyId} {
+        function isValidConcept(data) {
+          return data.name is string && data.name.size() > 0 &&
+                 data.score is number && data.score >= 0 && data.score <= 100 &&
+                 data.status in ['mastered', 'learning', 'failed'] &&
+                 data.time is number &&
+                 (!('difficulty' in data) || data.difficulty is number);
+        }
+
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(historyId) && isValidConcept(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}
